@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="FileToMD — Upload any file. Get Markdown instantly." />
+    <title>FileToMD — File to Markdown</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500&family=IBM+Plex+Mono:wght@400;500&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <span class="eyebrow">by Harsh Nath Tripathi</span>
+        <h1 class="title">FileToMD</h1>
+        <p class="subtitle">
+          Upload any file. Get Markdown instantly — copy it into your notes, LLM, or editor.
+        </p>
+      </header>
+
+      <main class="workspace">
+        <section class="panel panel-upload">
+          <div class="panel-header">Upload</div>
+
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload file">
+            <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M12 16V4m0 0L8 8m4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke-linecap="round" />
+            </svg>
+            <p class="dropzone-title">Drop your file here</p>
+            <p class="dropzone-hint">or click to browse</p>
+          </div>
+
+          <input
+            class="file-input"
+            id="file-input"
+            type="file"
+            accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.json,.xml,.html,.htm,.txt,.md,.epub,.zip,.png,.jpg,.jpeg,.gif,.webp,.wav,.mp3"
+          />
+
+          <div class="file-meta" id="file-meta">
+            <div class="file-name" id="file-name"></div>
+            <div class="file-size" id="file-size"></div>
+          </div>
+
+          <button type="button" class="btn btn-primary" id="convert-btn" disabled>Convert to Markdown</button>
+
+          <div class="status" id="status"></div>
+
+          <p class="formats">
+            PDF · Word · PowerPoint · Excel · Images · HTML · CSV · JSON · EPUB · Audio · ZIP
+          </p>
+        </section>
+
+        <section class="panel panel-output">
+          <div class="output-toolbar">
+            <span class="output-stats" id="char-count"></span>
+            <div class="output-actions">
+              <button type="button" class="btn btn-ghost" id="copy-btn" disabled>Copy</button>
+              <button type="button" class="btn btn-ghost" id="download-btn" disabled>Download .md</button>
+            </div>
+          </div>
+
+          <div class="output-body">
+            <div class="output-placeholder" id="output-placeholder">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.25" opacity="0.5" aria-hidden="true">
+                <rect x="4" y="4" width="16" height="16" rx="2" />
+                <path d="M8 9h8M8 13h5" stroke-linecap="round" />
+              </svg>
+              <p>Your Markdown will appear here, ready to copy.</p>
+            </div>
+            <textarea
+              class="output-text"
+              id="output-text"
+              readonly
+              spellcheck="false"
+              aria-label="Converted markdown output"
+              placeholder=""
+            ></textarea>
+          </div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>FileToMD v1.0</span>
+        <span class="footer-dot">·</span>
+        <span>Runs locally on your machine</span>
+        <span class="footer-dot">·</span>
+        <a class="footer-link" href="https://github.com/microsoft/markitdown" target="_blank" rel="noopener noreferrer">Powered by MarkItDown</a>
+      </footer>
+    </div>
+
+    <script src="/static/app.js?v=3"></script>
+  </body>
+</html>
