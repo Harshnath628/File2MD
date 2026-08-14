@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import uvicorn
@@ -25,9 +26,16 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 if __name__ == "__main__":
+    # Reconfigure stdout to UTF-8 so the banner prints on any console
+    # (Windows cp1252 consoles otherwise crash on non-ASCII characters).
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
     print(f"\n  {APP_NAME} v{APP_VERSION}")
     print(f"  {APP_TAGLINE}")
-    print(f"  → http://{HOST}:{PORT}\n")
+    print(f"  -> http://{HOST}:{PORT}\n")
     uvicorn.run(
         "server:app",
         host=HOST,

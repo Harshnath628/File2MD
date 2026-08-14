@@ -12,7 +12,7 @@ Built as a simple tool in the [Tools](https://github.com/) collection by **Harsh
 
 - Drag-and-drop file upload in the browser
 - One-click **Copy** and **Download .md**
-- Supports PDF, Word, PowerPoint, Excel, images, HTML, CSV, JSON, EPUB, audio, ZIP, and more
+- Supports PDF, Word, PowerPoint, Excel, images (local OCR), HTML, CSV, JSON, EPUB, audio, ZIP, and more
 - Runs locally on your machine — files never leave your computer
 - FastAPI backend with a minimal, focused UI
 
@@ -63,6 +63,10 @@ Press `Ctrl + C` in the terminal window.
 
 Maximum upload size: **50 MB**.
 
+### Images
+
+Standalone images (PNG, JPG, etc.) are converted with **local OCR** — text is extracted on your machine, no API key required. For best results, use clear screenshots or scans with readable text.
+
 ## Project structure
 
 ```
@@ -103,7 +107,7 @@ Response:
 | Documents  | PDF, DOCX, DOC, PPTX, PPT, EPUB              |
 | Spreadsheets | XLSX, XLS, CSV                             |
 | Web & data | HTML, JSON, XML, TXT, MD                     |
-| Media      | PNG, JPG, GIF, WEBP, WAV, MP3                |
+| Media      | PNG, JPG, GIF, WEBP, BMP, TIFF (local OCR), WAV, MP3 |
 | Archives   | ZIP (iterates contents)                      |
 
 ## Development

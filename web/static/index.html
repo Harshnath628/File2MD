@@ -28,25 +28,29 @@
         <section class="panel panel-upload">
           <div class="panel-header">Upload</div>
 
-          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload file">
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload files">
             <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
               <path d="M12 16V4m0 0L8 8m4-4 4 4" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke-linecap="round" />
             </svg>
-            <p class="dropzone-title">Drop your file here</p>
-            <p class="dropzone-hint">or click to browse</p>
+            <p class="dropzone-title">Drop your files here</p>
+            <p class="dropzone-hint">or click to browse — add as many as you like</p>
           </div>
 
           <input
             class="file-input"
             id="file-input"
             type="file"
+            multiple
             accept=".pdf,.docx,.doc,.pptx,.ppt,.xlsx,.xls,.csv,.json,.xml,.html,.htm,.txt,.md,.epub,.zip,.png,.jpg,.jpeg,.gif,.webp,.wav,.mp3"
           />
 
           <div class="file-meta" id="file-meta">
-            <div class="file-name" id="file-name"></div>
-            <div class="file-size" id="file-size"></div>
+            <div class="file-list-head">
+              <span id="file-count"></span>
+              <button type="button" class="file-clear" id="clear-files">Clear all</button>
+            </div>
+            <ul class="file-list" id="file-list"></ul>
           </div>
 
           <button type="button" class="btn btn-primary" id="convert-btn" disabled>Convert to Markdown</button>
@@ -54,7 +58,7 @@
           <div class="status" id="status"></div>
 
           <p class="formats">
-            PDF · Word · PowerPoint · Excel · Images · HTML · CSV · JSON · EPUB · Audio · ZIP
+            PDF · Word · PowerPoint · Excel · Images (local OCR) · HTML · CSV · JSON · EPUB · Audio · ZIP
           </p>
         </section>
 
@@ -96,6 +100,6 @@
       </footer>
     </div>
 
-    <script src="/static/app.js?v=3"></script>
+    <script src="/static/app.js?v=4"></script>
   </body>
 </html>

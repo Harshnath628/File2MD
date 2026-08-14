@@ -1,6 +1,7 @@
 import sys
 import io
 import re
+from collections import Counter
 from typing import BinaryIO, Any
 
 from .._base_converter import DocumentConverter, DocumentConverterResult
@@ -492,10 +493,273 @@ def _extract_tables_from_words(page: Any) -> list[list[list[str]]]:
     return [table_rows]
 
 
+def _collect_font_metrics(pdf: Any) -> dict[float, int]:
+    """Collect font size frequencies across all pages.
+
+    Returns a dict mapping font_size -> total_character_count. Each page is
+    closed after reading so this metrics pass keeps memory constant even
+    though it precedes the main extraction pass.
+    """
+    size_counts: Counter = Counter()
+    for page in pdf.pages:
+        try:
+            words = page.extract_words(
+                extra_attrs=["size", "fontname"],
+                keep_blank_chars=True,
+                x_tolerance=3,
+                y_tolerance=3,
+            )
+            for word in words:
+                font_size = round(float(word.get("size", 0)), 1)
+                if font_size > 0:
+                    size_counts[font_size] += len(word.get("text", ""))
+        except Exception:
+            continue
+        finally:
+            try:
+                page.close()
+            except Exception:
+                pass
+    return dict(size_counts)
+
+
+def _build_heading_map(size_counts: dict[float, int]) -> dict[float, int]:
+    """Build a mapping from font_size -> heading_level (1-3).
+
+    The modal font size (most characters) is body text.
+    Only sizes significantly larger than modal AND used sparingly (< 15% of
+    total characters) qualify as headings — this prevents presentation slides
+    where most text is large from marking everything as a heading.
+
+    Returns: {font_size: heading_level} for sizes that qualify as headings.
+    """
+    if not size_counts:
+        return {}
+
+    # Modal = the size with the most total characters
+    modal_size = max(size_counts, key=size_counts.get)  # type: ignore[arg-type]
+    if modal_size <= 0:
+        return {}
+
+    total_chars = sum(size_counts.values())
+
+    # Presentation/slide detection: if 4+ font sizes each account for >5%
+    # of characters, the document has too varied a typographic palette for
+    # reliable font-based heading detection. Skip it entirely.
+    significant_sizes = sum(
+        1 for count in size_counts.values()
+        if count / total_chars > 0.05
+    )
+    if significant_sizes >= 4:
+        return {}
+
+    # Collect candidate heading sizes: larger than modal, used sparingly
+    candidates: list[tuple[float, float]] = []
+    for size in sorted(size_counts.keys(), reverse=True):
+        if size <= modal_size:
+            continue
+        ratio = size / modal_size
+        char_fraction = size_counts[size] / total_chars
+        # Headings should be rare — if a "heading" size accounts for
+        # >10% of all characters, it's likely body text
+        if char_fraction > 0.10:
+            continue
+        if ratio >= 1.3:
+            candidates.append((size, ratio))
+
+    if not candidates:
+        return {}
+
+    # Sort by size descending, assign levels to at most 3 distinct sizes
+    candidates.sort(key=lambda x: -x[0])
+    heading_map: dict[float, int] = {}
+    level = 1
+    for size, ratio in candidates:
+        if level > 3:
+            break
+        heading_map[size] = level
+        level += 1
+
+    return heading_map
+
+
+def _is_presentation(size_counts: dict[float, int]) -> bool:
+    """Detect slide/presentation-style PDFs by typographic spread.
+
+    Presentations use many large font sizes, each covering a meaningful share
+    of the text. Such PDFs place text as positioned boxes rather than reflowed
+    paragraphs, so pdfminer's paragraph-oriented extraction interleaves their
+    columns — this is where column-aware extraction helps. Prose documents
+    (papers, reports) are left to pdfminer, which handles their spacing and
+    column ordering well.
+    """
+    if not size_counts:
+        return False
+    total = sum(size_counts.values())
+    if total == 0:
+        return False
+    significant = sum(1 for c in size_counts.values() if c / total > 0.05)
+    return significant >= 4
+
+
+def _find_column_gutter(words: list[dict], page_width: float) -> float | None:
+    """Detect the widest central empty vertical band (column gutter).
+
+    Builds a vertical whitespace projection over the page's x-range and finds
+    the widest empty band whose center lies in the middle 30-70% of the page.
+    Returns the gutter's center x-coordinate, or None for single-column pages.
+
+    This implements the core of the XY-cut algorithm for two-column reading order.
+    """
+    W = int(page_width)
+    if W <= 0:
+        return None
+
+    cov = [0] * (W + 2)
+    for w in words:
+        x0 = max(0, int(w["x0"]))
+        x1 = min(W, int(w["x1"]))
+        for x in range(x0, x1 + 1):
+            cov[x] += 1
+
+    bands: list[tuple[int, int]] = []
+    start: int | None = None
+    for x in range(W + 1):
+        if cov[x] == 0:
+            if start is None:
+                start = x
+        else:
+            if start is not None and x - start >= 12:
+                bands.append((start, x))
+            start = None
+
+    # Only consider gutters centered in the middle of the page
+    central = [
+        (a, b) for a, b in bands
+        if 0.30 * W <= (a + b) / 2 <= 0.70 * W
+    ]
+    if not central:
+        return None
+
+    a, b = max(central, key=lambda p: p[1] - p[0])
+    return (a + b) / 2
+
+
+def _lines_from_words(
+    words: list[dict], heading_map: dict[float, int], y_tolerance: int = 5
+) -> list[str]:
+    """Group words into lines by Y position, applying heading markers."""
+    rows_by_y: dict[float, list[dict]] = {}
+    for word in words:
+        y_key = round(word["top"] / y_tolerance) * y_tolerance
+        rows_by_y.setdefault(y_key, []).append(word)
+
+    lines: list[str] = []
+    for y_key in sorted(rows_by_y.keys()):
+        row_words = sorted(rows_by_y[y_key], key=lambda w: w["x0"])
+        line_text = " ".join(w["text"] for w in row_words).strip()
+        if not line_text:
+            continue
+
+        # Dominant font size for this line (by character count)
+        line_size_counts: Counter = Counter()
+        for w in row_words:
+            sz = round(float(w.get("size", 0)), 1)
+            line_size_counts[sz] += len(w.get("text", ""))
+        dominant_size = (
+            max(line_size_counts, key=line_size_counts.get)  # type: ignore[arg-type]
+            if line_size_counts else 0
+        )
+
+        heading_level = heading_map.get(dominant_size)
+        word_count = len(line_text.split())
+        if heading_level and word_count <= 12 and len(line_text) < 120:
+            lines.append(f"{'#' * heading_level} {line_text}")
+        else:
+            lines.append(line_text)
+
+    return lines
+
+
+def _extract_text_with_headings(page: Any, heading_map: dict[float, int]) -> str:
+    """Extract text from a page with heading markers and multi-column reading order.
+
+    Detects two-column layouts via whitespace-gutter analysis and reads each
+    column top-to-bottom (instead of interleaving lines across columns).
+    Full-width elements (titles spanning the gutter) act as band separators.
+    """
+    # keep_blank_chars=False lets pdfplumber infer word boundaries from
+    # positional gaps — essential for PDFs that lack literal space glyphs
+    # (common in academic papers), matching pdfminer's LAParams spacing.
+    words = page.extract_words(
+        extra_attrs=["size", "fontname"],
+        keep_blank_chars=False,
+        x_tolerance=2,
+        y_tolerance=3,
+    )
+    if not words:
+        text = page.extract_text()
+        return text.strip() if text else ""
+
+    gutter = _find_column_gutter(words, page.width)
+
+    # Single-column page: straightforward top-to-bottom read
+    if gutter is None:
+        return "\n".join(_lines_from_words(words, heading_map))
+
+    # Two-column page: split into full-width / left / right
+    tol = 3
+    full: list[dict] = []
+    left: list[dict] = []
+    right: list[dict] = []
+    for w in words:
+        if w["x0"] < gutter - tol and w["x1"] > gutter + tol:
+            full.append(w)
+        elif w["x1"] <= gutter + tol:
+            left.append(w)
+        else:
+            right.append(w)
+
+    # Guard against false-positive gutters: both columns must hold a
+    # meaningful share of the words, otherwise treat as single column.
+    total = len(words)
+    if (
+        total == 0
+        or len(left) < total * 0.15
+        or len(right) < total * 0.15
+    ):
+        return "\n".join(_lines_from_words(words, heading_map))
+
+    # Full-width lines segment the page into vertical bands
+    full_rows: dict[float, list[dict]] = {}
+    for w in full:
+        y_key = round(w["top"] / 5) * 5
+        full_rows.setdefault(y_key, []).append(w)
+    full_ys = sorted(full_rows.keys())
+
+    boundaries = [float("-inf")] + full_ys + [float("inf")]
+    out: list[str] = []
+    for i in range(len(boundaries) - 1):
+        lo, hi = boundaries[i], boundaries[i + 1]
+        # Emit the full-width line that opens this band
+        if i > 0:
+            fy = full_ys[i - 1]
+            fw = sorted(full_rows[fy], key=lambda w: w["x0"])
+            for line in _lines_from_words(fw, heading_map):
+                out.append(line)
+        seg_left = [w for w in left if lo <= w["top"] < hi]
+        seg_right = [w for w in right if lo <= w["top"] < hi]
+        out.extend(_lines_from_words(seg_left, heading_map))
+        out.extend(_lines_from_words(seg_right, heading_map))
+
+    return "\n".join(out)
+
+
 class PdfConverter(DocumentConverter):
     """
     Converts PDFs to Markdown.
     Supports extracting tables into aligned Markdown format (via pdfplumber).
+    Uses font-size analysis to detect headings (H1/H2/H3).
     Falls back to pdfminer if pdfplumber is missing or fails.
     """
 
@@ -540,16 +804,28 @@ class PdfConverter(DocumentConverter):
         pdf_bytes = io.BytesIO(file_stream.read())
 
         try:
-            # Single pass: check every page for form-style content.
-            # Pages with tables/forms get rich extraction; plain-text
-            # pages are collected separately. page.close() is called
-            # after each page to free pdfplumber's cached objects and
-            # keep memory usage constant regardless of page count.
+            # Single pdfplumber.open, two internal passes over the pages:
+            #   Pass 1: collect font size metrics (document-type + headings)
+            #   Pass 2: extract content with the chosen strategy
+            heading_map: dict[float, int] = {}
+            presentation = False
+
             markdown_chunks: list[str] = []
             form_page_count = 0
             plain_page_indices: list[int] = []
 
             with pdfplumber.open(pdf_bytes) as pdf:
+                # Pass 1: font metrics for heading + document-type detection.
+                # (_collect_font_metrics closes each page after reading.)
+                try:
+                    size_counts = _collect_font_metrics(pdf)
+                    heading_map = _build_heading_map(size_counts)
+                    presentation = _is_presentation(size_counts)
+                except Exception:
+                    heading_map = {}
+                    presentation = False
+
+                # Pass 2: extract content page by page
                 for page_idx, page in enumerate(pdf.pages):
                     page_content = _extract_form_content_from_words(page)
 
@@ -559,19 +835,32 @@ class PdfConverter(DocumentConverter):
                             markdown_chunks.append(page_content)
                     else:
                         plain_page_indices.append(page_idx)
-                        text = page.extract_text()
-                        if text and text.strip():
-                            markdown_chunks.append(text.strip())
+                        # Column-aware extraction only for slide/presentation
+                        # layouts, where pdfminer interleaves positioned columns.
+                        # Prose documents keep pdfminer's superior spacing.
+                        if presentation:
+                            text = _extract_text_with_headings(page, heading_map)
+                            if text and text.strip():
+                                markdown_chunks.append(text.strip())
+                        else:
+                            text = page.extract_text()
+                            if text and text.strip():
+                                markdown_chunks.append(text.strip())
 
                     page.close()  # Free cached page data immediately
 
-            # If no pages had form-style content, use pdfminer for
-            # the whole document (better text spacing for prose).
-            if form_page_count == 0:
+            # For prose documents with no form pages, prefer pdfminer's
+            # whole-document extraction (best paragraph spacing / reading order).
+            if not presentation and form_page_count == 0:
                 pdf_bytes.seek(0)
                 markdown = pdfminer.high_level.extract_text(pdf_bytes)
             else:
                 markdown = "\n\n".join(markdown_chunks).strip()
+
+            # If we extracted nothing at all, fall back to pdfminer whole-doc.
+            if not markdown:
+                pdf_bytes.seek(0)
+                markdown = pdfminer.high_level.extract_text(pdf_bytes)
 
         except Exception:
             # Fallback if pdfplumber fails
